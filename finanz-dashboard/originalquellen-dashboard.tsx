@@ -1,5 +1,5 @@
 import {
-  Page, Section, Text, Table, Status, Segmented, LineChart, LinkCards, Callout, Rows, Grid,
+  Page, Section, Text, Table, Status, Segmented, LineChart, LinkCards, Callout, Rows,
   useState, useGrokTheme,
 } from "grok/canvas";
 
@@ -1759,6 +1759,9 @@ const TXT_NVDA = `Huang trat am ${ddmm(nvda.ceo_events[0].event_date)} zurück (
 // in einer Schleife neu (Flimmern am rechten Rand auf dem Handy).
 // ---------------------------------------------------------------------------
 const FIT_STYLE = { width: "100%", minWidth: 0, maxWidth: "100%", overflow: "hidden", contain: "inline-size" } as const;
+const ROOT_STYLE = { width: "100%", maxWidth: "100%", overflowX: "clip", overscrollBehaviorX: "none" } as const;
+const LINKS_STYLE = { display: "flex", flexWrap: "wrap", gap: 16, width: "100%", minWidth: 0 } as const;
+const LINKS_COL_STYLE = { flex: "1 1 280px", minWidth: 0, maxWidth: "100%" } as const;
 const SCROLL_STYLE = { width: "100%", minWidth: 0, maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain", WebkitOverflowScrolling: "touch" } as const;
 function Fit({ children }: { children?: JSX.Element }) { return <div style={FIT_STYLE}>{children}</div>; }
 function Scroll({ children }: { children?: JSX.Element }) { return <div style={SCROLL_STYLE}>{children}</div>; }
@@ -1773,6 +1776,7 @@ export default function App() {
   const [wf, setWf] = useState<WertFilter>("alle");
 
   return (
+    <div style={ROOT_STYLE}>
     <Page title="Originalquellen-Dashboard – Makro, Liquidität & Kernwerte" summary={SUMMARY} width="wide">
       <Section heading="Wirkungskette">
         <Chain />
@@ -1816,11 +1820,12 @@ export default function App() {
       </Section>
 
       <Section heading="Originalquellen">
-        <Grid columns={2} plain>
-          <LinkCards links={LINKS_1} />
-          <LinkCards links={LINKS_2} />
-        </Grid>
+        <div style={LINKS_STYLE}>
+          <div style={LINKS_COL_STYLE}><LinkCards links={LINKS_1} /></div>
+          <div style={LINKS_COL_STYLE}><LinkCards links={LINKS_2} /></div>
+        </div>
       </Section>
     </Page>
+    </div>
   );
 }
