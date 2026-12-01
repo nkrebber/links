@@ -564,6 +564,10 @@ const H = {
    {
     "date": "2026-11-27",
     "value": 4.94
+   },
+   {
+    "date": "2026-11-30",
+    "value": 4.93
    }
   ],
   "fred_DGS2_pct": [
@@ -654,6 +658,10 @@ const H = {
    {
     "date": "2026-11-27",
     "value": 4.69
+   },
+   {
+    "date": "2026-11-30",
+    "value": 4.74
    }
   ],
   "fred_T10Y2Y_pct": [
@@ -962,9 +970,9 @@ const H = {
    "srf_treasury_source": "FRED RPONTSYD (nur Treasury-Sicherheiten)"
   },
   "zinsen": {
-   "dgs10": 4.94,
-   "dgs2": 4.69,
-   "date_10y_2y": "2026-11-27",
+   "dgs10": 4.93,
+   "dgs2": 4.74,
+   "date_10y_2y": "2026-11-30",
    "t10y2y": 0.19,
    "t10y2y_date": "2026-11-30",
    "hy_oas": 3.6,
@@ -1276,14 +1284,15 @@ const H = {
     "sofr_pct": 4.03,
     "on_rrp_bn": 0.57,
     "reserves_bn": 2963.667,
-    "dgs10_pct": 4.94,
-    "dgs2_pct": 4.69,
+    "dgs10_pct": 4.93,
+    "dgs2_pct": 4.74,
     "t10y2y_pct": 0.19,
     "hy_oas_pct": 3.6,
     "brent_usd": 91.8,
     "nvda_xetra_eur": 137.98,
     "gpo_nav_eur": 179.77
-   }
+   },
+   "note": "DGS10/DGS2 per 30.11. am 01.12. aus H.15 (Release 01.12.) und FRED nachgetragen"
   }
  ],
  "snapshots_note": "Bei jeder Ausgabe einen Eintrag anhängen, nicht überschreiben. Daraus lässt sich die Veränderung seit der letzten Ausgabe zeigen."
