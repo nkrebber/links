@@ -1608,6 +1608,152 @@ const termine = (TB.termine as { date: string; time_mez: string | null; title: s
   .map((t) => ({ lead: ddmm(t.date), title: t.title, ...(t.time_mez ? { meta: `${t.time_mez} Uhr MEZ` } : {}) }));
 
 // ---------------------------------------------------------------------------
+// Stabile Props: Alles, was Charts und Tabellen bekommen, wird hier EINMAL
+// beim Laden berechnet. Würde es im Render neu erzeugt (neue Arrays, neue
+// format-Funktionen, neue <Status>-Elemente), zeichnen Charts bei jedem
+// Re-Render komplett neu und animieren erneut, und das sieht wie Flimmern aus.
+// ---------------------------------------------------------------------------
+const fmt = {
+  mrd0: (v: number) => `${de(0)(v)} Mrd $`,
+  mrd1: (v: number) => `${de(1)(v)} Mrd $`,
+  mrd2: (v: number) => `${de(2)(v)} Mrd $`,
+  bio2: (v: number) => `${de(2)(v)} Bio $`,
+  pct2: (v: number) => `${de(2)(v)} %`,
+  usd2: (v: number) => `${de(2)(v)} $`,
+};
+
+type ChartProps = Record<string, unknown>;
+
+const GELD_CHARTS: Record<GeldView, ChartProps> = {
+  srf: {
+    points: pts(srf), floor: 0, ceiling: niceCeil(srfMax.value * 1.1, 5), format: fmt.mrd1,
+    labels: ["SRF gesamt je Tag"],
+    lines: [
+      { label: "davon Treasury (RPONTSYD)", values: alignTo(srf, srfTsy) },
+      { label: `Schwelle ${de(0)(srfAlert)} Mrd $`, values: flat(srf, srfAlert) },
+    ],
+    annotations: [{ at: srfMaxIdx, label: `Ultimo ${de(1)(srfMax.value)} Mrd $` }],
+  },
+  sofr: {
+    points: pts(sofr), floor: 3.8, ceiling: 4.15, format: fmt.pct2,
+    labels: ["SOFR", "Obergrenze Fed-Spanne"],
+    lines: [
+      { label: "99. Perzentil", values: sofr.map((p) => p.p99 ?? p.value) },
+      { label: `IORB ${de(2)(iorb)} %`, values: flat(sofr, iorb) },
+    ],
+    secondary: { label: "Obergrenze Fed-Spanne", values: flat(sofr, rangeTop) },
+  },
+  vol: {
+    points: (() => { const l = axisLabels(sofr.map((q) => q.date)); return sofr.map((p, i) => ({ label: l[i], value: p.volume_bn ?? 0 })); })(),
+    floor: 3000, ceiling: 3500, format: fmt.mrd0, labels: ["SOFR-Umsatzvolumen"],
+  },
+  rrp: { points: pts(rrp), floor: 0, ceiling: niceCeil(maxPt(rrp).value * 1.1, 1), format: fmt.mrd2, labels: ["ON RRP"] },
+  res: {
+    points: pts(res, 1 / 1e6), floor: 2.8, ceiling: 3.05, format: fmt.bio2, labels: ["Bankreserven (wöchentlich)"],
+    lines: [{ label: `Untergrenze ${de(2)(GT.reserves_floor_bn / 1000)} Bio $`, values: flat(res, GT.reserves_floor_bn / 1000) }],
+  },
+};
+
+const ZINS_CHARTS: Record<ZinsView, ChartProps> = {
+  kurve: {
+    points: pts(y10), floor: 4.4, ceiling: 5.2, format: fmt.pct2, labels: ["US 10J"],
+    lines: [
+      { label: "US 2J", values: alignTo(y10, y2) },
+      { label: `Schwelle 10J ${de(2)(ZT.dgs10_alert_pct)} %`, values: flat(y10, ZT.dgs10_alert_pct) },
+    ],
+    annotations: [{ at: y10.indexOf(y10Max), label: `${de(2)(y10Max.value)} % berührt Schwelle` }],
+  },
+  spread: { points: pts(spr), floor: 0, ceiling: 0.4, format: fmt.pct2, labels: ["10J minus 2J (0 = Inversion)"] },
+  hy: {
+    points: pts(hy), floor: 3, ceiling: 4.1, format: fmt.pct2, labels: ["US High-Yield-Spread (OAS)"],
+    lines: [{ label: `Schwelle ${de(2)(ZT.hy_oas_alert_pct)} %`, values: flat(hy, ZT.hy_oas_alert_pct) }],
+  },
+  brent: {
+    points: pts(brent), floor: 80, ceiling: niceCeil(maxPt(brent).value, 10), format: fmt.usd2,
+    labels: [`Brent je Barrel (FRED-Stand ${ddmm(last(brent).date)})`],
+  },
+};
+
+const GELD_OPTIONS: { value: GeldView; label: string }[] = [
+  { value: "srf", label: "SRF" }, { value: "sofr", label: "SOFR" }, { value: "vol", label: "SOFR-Volumen" },
+  { value: "rrp", label: "ON RRP" }, { value: "res", label: "Reserven" },
+];
+const ZINS_OPTIONS: { value: ZinsView; label: string }[] = [
+  { value: "kurve", label: "US 10J / 2J" }, { value: "spread", label: "10J–2J" }, { value: "hy", label: "HY-Spread" }, { value: "brent", label: "Brent" },
+];
+const MAKRO_OPTIONS: { value: MakroFilter; label: string }[] = [
+  { value: "alle", label: "Alle" }, { value: "nb", label: "Notenbanken" }, { value: "infl", label: "Inflation, Arbeit & Öl" }, { value: "stab", label: "Stabilität" },
+];
+const WERT_OPTIONS: { value: WertFilter; label: string }[] = [
+  { value: "alle", label: "Alle" }, { value: "kern", label: "Kernwerte" }, { value: "klein", label: "Kleinere, GPO & 13F" },
+];
+
+const MAKRO_ROWS: Record<MakroFilter, Cell[][]> = {
+  alle: makro.map((r) => r.row),
+  nb: makro.filter((r) => r.g === "nb").map((r) => r.row),
+  infl: makro.filter((r) => r.g === "infl").map((r) => r.row),
+  stab: makro.filter((r) => r.g === "stab").map((r) => r.row),
+};
+const WERTE_ROWS: Record<WertFilter, (string | JSX.Element)[][]> = {
+  alle: werte.map((r) => r.row),
+  kern: werte.filter((r) => r.g === "kern").map((r) => r.row),
+  klein: werte.filter((r) => r.g === "klein").map((r) => r.row),
+};
+
+const COLS_AMPEL = ["Säule", "Status", "Kernsignal", "Nächster Auslöser"];
+const COLS_CHECK = ["Kennzahl", "Aktuell", "Veränderung 1 Woche", "Schwelle", "Status"];
+const COLS_MAKRO = ["Indikator", "Stand", "Detail", "Nächster Termin"];
+const COLS_WERTE = ["Wert", "Status", "Letzte Meldung", "Accession / ISIN", "Kernpunkt"];
+
+const srfRecentTxt = recentSrf.map((p) => de(1)(p.value)).join(" / ");
+const tsyRecentTxt = recentSrf.map((p) => de(1)(tsyByDate.get(p.date) ?? 0)).join(" / ");
+const srfOutsideNext = srfHitsOutside.length ? "bereits ausgelöst" : `SRF über ${de(0)(srfAlert)} Mrd $ außerhalb des Ultimo-Fensters`;
+
+const AMPEL_ROWS = [
+  ["Geldmarkt & Liquidität", <Status key="geld" tone={geldTone}>{toneLabel(geldTone, "Angespannt")}</Status>, `SRF ${srfRecentTxt} Mrd $ (${ddmm(recentSrf[0].date)}–${ddmm(last(recentSrf).date)}), davon Treasury ${tsyRecentTxt}; alle im Ultimo-Fenster. ON RRP fast leer`, srfOutsideNext],
+  ["Makro & Zinsen", <Status key="zins" tone={zinsTone}>{toneLabel(zinsTone, "Erhöht")}</Status>, `HVPI ${de(1)(ia.hvpi_ez_nov_flash)} %, Kern ${de(1)(ia.hvpi_core_nov)} %; Brent ${signed(0)(brentChg)} % seit ${ddmm(brent[0].date)}. US 10J berührte am ${ddmm(y10Max.date)} die ${de(2)(ZT.dgs10_alert_pct)}-%-Schwelle, jetzt ${de(2)(last(y10).value)} %`, "NFP 04.12., FOMC 08./09.12."],
+  ["Finanzstabilität", <Status key="stab" tone={statusTone(SNAP.status.finanzstabilitaet)}>Beobachten</Status>, `Fed sieht über 3 Bio $ außerbilanzielle KI-Verpflichtungen; Bankschließung ${ddmm(fdic.date)}`, "Neue FDIC-Schließung"],
+  ["Kernwerte & SEC", <Status key="kern" tone={statusTone(SNAP.status.kernwerte_sec)}>Gemischt</Status>, `NVDA: CEO-Wechsel hin und zurück, Garantien ${de(0)(nvda.q3.guarantees_max_bn)} Mrd $; OXY und ASML solide`, `NVDA Q3-10-Q (fällig ${ddmm(nvda.q3_10q_due)}), Huang-Anhörung 03.12.`],
+];
+const CHECK_ROWS = checks.map((c) => [c.name, c.value, c.delta, c.threshold, <Status key={c.name} tone={c.tone}>{c.status}</Status>]);
+
+const TXT_KETTE = `Am Monatsultimo zogen Banken bis zu ${de(1)(srfMax.value)} Mrd $ aus der Standing Repo Facility, nur ${de(1)(tsyByDate.get(srfMax.date) ?? 0)} Mrd $ davon gegen Treasuries, der Rest gegen Agency- und MBS-Papiere. SOFR lag mit ${de(2)(last(sofr).value)} % über der Fed-Zielspanne und über IORB. Gegenläufig: Brent fiel seit ${ddmm(brent[0].date)} um ${de(0)(Math.abs(brentChg))} %.`;
+const TXT_ULTIMO = `Ultimo-Fenster: ${GT.ultimo_window.business_days_before_month_end} letzte Geschäftstage eines Monats und ${GT.ultimo_window.business_days_after_month_start} erster Geschäftstag des Folgemonats. Schwellen aus history.json (triggers_baseline).`;
+const TXT_GELD = `Quellen: NY Fed API (SRF, SOFR, Volumen), FRED \`RRPONTSYD\`, \`RPONTSYD\` und \`WRESBAL\`. SRF gesamt inklusive Agency und MBS; \`RPONTSYD\` ist nur der Treasury-Anteil (${ddmm(last(srfTsy).date)}: ${de(1)(last(srfTsy).value)} Mrd $).`;
+const TXT_ZINS = `FRED-Tagesdaten; Renditen bis ${ddmm(last(y10).date)}, 10J–2J bis ${ddmm(last(spr).date)}, HY bis ${ddmm(last(hy).date)}, Brent bis ${ddmm(last(brent).date)} (FRED-Verzug).`;
+const SUMMARY = `Stand ${stand}. Primärdaten von NY Fed, FRED, Notenbanken, Statistikämtern, FDIC und SEC EDGAR. Geldmarkt- und Zinsampel werden aus festen Schwellen berechnet. Keine Anlageberatung.`;
+
+const LINKS_1 = [
+      { title: "NY Fed: Repo-Operationen (SRF)", site: "newyorkfed.org", href: "https://markets.newyorkfed.org/api/rp/all/all/results/last/20.json" },
+      { title: "NY Fed: SOFR mit Perzentilen", site: "newyorkfed.org", href: "https://markets.newyorkfed.org/api/rates/secured/sofr/last/10.json" },
+      { title: "FRED: ON RRP (RRPONTSYD)", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/RRPONTSYD" },
+      { title: "FRED: Repo Treasury (RPONTSYD)", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/RPONTSYD" },
+      { title: "FRED: Bankreserven (WRESBAL)", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/WRESBAL" },
+      { title: "FRED: US 10J / 2J / Spread", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/T10Y2Y" },
+      { title: "FRED: High-Yield-Spread", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/BAMLH0A0HYM2" },
+      { title: "FRED: Brent", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/DCOILBRENTEU" },
+      { title: "FOMC-Statement 28.10.2026", site: "federalreserve.gov", href: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm" },
+      { title: "Fed Financial Stability Report Nov. 2026", site: "federalreserve.gov", href: "https://www.federalreserve.gov/publications/files/financial-stability-report-20261113.pdf" },
+      { title: "EZB-Zinsbeschluss 29.10.2026", site: "ecb.europa.eu", href: "https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.mp261029~9a493adf17.en.html" },
+      { title: "Bank of England: Bank Rate", site: "bankofengland.co.uk", href: "https://www.bankofengland.co.uk/monetary-policy/the-interest-rate-bank-rate" },
+];
+const LINKS_2 = [
+      { title: "Bank of Japan: Sitzungstermine", site: "boj.or.jp", href: "https://www.boj.or.jp/en/mopo/mpmsche_minu" },
+      { title: "Eurostat: HVPI-Schnellschätzung Nov. 2026", site: "ec.europa.eu", href: "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01122026-ap" },
+      { title: "Destatis: Verbraucherpreise Nov. 2026", site: "destatis.de", href: "https://www.destatis.de/DE/Presse/Pressemitteilungen/2026/11/PD26_417_611.html" },
+      { title: "BLS: Employment Situation", site: "bls.gov", href: "https://www.bls.gov/news.release/empsit.htm" },
+      { title: "BLS: CPI-U Zeitreihe", site: "bls.gov", href: "https://data.bls.gov/timeseries/CUUR0000SA0" },
+      { title: "FDIC: Liste geschlossener Banken", site: "fdic.gov", href: "https://www.fdic.gov/bank-failures/failed-bank-list" },
+      { title: "SEC EDGAR: Nvidia", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001045810" },
+      { title: "SEC EDGAR: Tesla", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001318605" },
+      { title: "SEC EDGAR: ASML", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000937966" },
+      { title: "SEC EDGAR: Occidental", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000797468" },
+      { title: "GPO-Factsheet (LLB)", site: "llb.at", href: "https://doc.llb.at/fund-docs/factsheets/GlobalPortfolioOne-R.pdf" },
+      { title: "Dataroma: 13F-Aktivität NVDA", site: "dataroma.com", href: "https://www.dataroma.com/m/activity.php?sym=NVDA&typ=a" },
+];
+const TXT_NVDA = `Huang trat am ${ddmm(nvda.ceo_events[0].event_date)} zurück (8-K ${ddmm(nvda.ceo_events[0].filing_date)}) und ist seit ${ddmm(nvda.ceo_events[1].event_date)} wieder CEO (8-K ${ddmm(nvda.ceo_events[1].filing_date)}). Das Q3-10-Q mit den Anhängen zu Garantien ist bis ${ddmm(nvda.q3_10q_due)} fällig; es ist der nächste Auslöser für eine Zwischenmeldung.`;
+
+// ---------------------------------------------------------------------------
 // Seite
 // ---------------------------------------------------------------------------
 export default function App() {
@@ -1616,155 +1762,47 @@ export default function App() {
   const [mf, setMf] = useState<MakroFilter>("alle");
   const [wf, setWf] = useState<WertFilter>("alle");
 
-  const makroShown = makro.filter((r) => mf === "alle" || r.g === mf).map((r) => r.row);
-  const werteShown = werte.filter((r) => wf === "alle" || r.g === wf).map((r) => r.row);
-  const srfRecentTxt = recentSrf.map((p) => de(1)(p.value)).join(" / ");
-  const tsyRecentTxt = recentSrf.map((p) => de(1)(tsyByDate.get(p.date) ?? 0)).join(" / ");
-  const srfOutsideNext = srfHitsOutside.length ? "bereits ausgelöst" : `SRF über ${de(0)(srfAlert)} Mrd $ außerhalb des Ultimo-Fensters`;
-
   return (
-    <Page
-      title="Originalquellen-Dashboard – Makro, Liquidität & Kernwerte"
-      summary={`Stand ${stand}. Primärdaten von NY Fed, FRED, Notenbanken, Statistikämtern, FDIC und SEC EDGAR. Geldmarkt- und Zinsampel werden aus festen Schwellen berechnet. Keine Anlageberatung.`}
-      width="wide"
-    >
+    <Page title="Originalquellen-Dashboard – Makro, Liquidität & Kernwerte" summary={SUMMARY} width="wide">
       <Section heading="Wirkungskette">
         <Chain />
-        <Text>{`Am Monatsultimo zogen Banken bis zu ${de(1)(srfMax.value)} Mrd $ aus der Standing Repo Facility, nur ${de(1)(tsyByDate.get(srfMax.date) ?? 0)} Mrd $ davon gegen Treasuries, der Rest gegen Agency- und MBS-Papiere. SOFR lag mit ${de(2)(last(sofr).value)} % über der Fed-Zielspanne und über IORB. Gegenläufig: Brent fiel seit ${ddmm(brent[0].date)} um ${de(0)(Math.abs(brentChg))} %.`}</Text>
+        <Text>{TXT_KETTE}</Text>
       </Section>
 
       <Section heading="Ampel je Säule">
-        <Table
-          columns={["Säule", "Status", "Kernsignal", "Nächster Auslöser"]}
-          rows={[
-            ["Geldmarkt & Liquidität", <Status tone={geldTone}>{toneLabel(geldTone, "Angespannt")}</Status>, `SRF ${srfRecentTxt} Mrd $ (${ddmm(recentSrf[0].date)}–${ddmm(last(recentSrf).date)}), davon Treasury ${tsyRecentTxt}; alle im Ultimo-Fenster. ON RRP fast leer`, srfOutsideNext],
-            ["Makro & Zinsen", <Status tone={zinsTone}>{toneLabel(zinsTone, "Erhöht")}</Status>, `HVPI ${de(1)(ia.hvpi_ez_nov_flash)} %, Kern ${de(1)(ia.hvpi_core_nov)} %; Brent ${signed(0)(brentChg)} % seit ${ddmm(brent[0].date)}. US 10J berührte am ${ddmm(y10Max.date)} die ${de(2)(ZT.dgs10_alert_pct)}-%-Schwelle, jetzt ${de(2)(last(y10).value)} %`, "NFP 04.12., FOMC 08./09.12."],
-            ["Finanzstabilität", <Status tone={statusTone(SNAP.status.finanzstabilitaet)}>Beobachten</Status>, `Fed sieht über 3 Bio $ außerbilanzielle KI-Verpflichtungen; Bankschließung ${ddmm(fdic.date)}`, "Neue FDIC-Schließung"],
-            ["Kernwerte & SEC", <Status tone={statusTone(SNAP.status.kernwerte_sec)}>Gemischt</Status>, `NVDA: CEO-Wechsel hin und zurück, Garantien ${de(0)(nvda.q3.guarantees_max_bn)} Mrd $; OXY und ASML solide`, `NVDA Q3-10-Q (fällig ${ddmm(nvda.q3_10q_due)}), Huang-Anhörung 03.12.`],
-          ]}
-        />
+        <Table columns={COLS_AMPEL} rows={AMPEL_ROWS} />
       </Section>
 
       <Section heading="Schwellen-Check">
-        <Table
-          columns={["Kennzahl", "Aktuell", "Veränderung 1 Woche", "Schwelle", "Status"]}
-          rows={checks.map((c) => [c.name, c.value, c.delta, c.threshold, <Status tone={c.tone}>{c.status}</Status>])}
-        />
-        <Text>{`Ultimo-Fenster: ${GT.ultimo_window.business_days_before_month_end} letzte Geschäftstage eines Monats und ${GT.ultimo_window.business_days_after_month_start} erster Geschäftstag des Folgemonats. Schwellen aus history.json (triggers_baseline).`}</Text>
+        <Table columns={COLS_CHECK} rows={CHECK_ROWS} />
+        <Text>{TXT_ULTIMO}</Text>
       </Section>
 
       <Section heading="Geldmarkt & Liquidität" actions={
-        <Segmented<GeldView>
-          options={[{ value: "srf", label: "SRF" }, { value: "sofr", label: "SOFR" }, { value: "vol", label: "SOFR-Volumen" }, { value: "rrp", label: "ON RRP" }, { value: "res", label: "Reserven" }]}
-          value={geld}
-          onChange={(v: GeldView) => setGeld(v)}
-        />
+        <Segmented<GeldView> options={GELD_OPTIONS} value={geld} onChange={setGeld} />
       }>
-        {geld === "srf" && (
-          <LineChart
-            points={pts(srf)} floor={0} ceiling={niceCeil(srfMax.value * 1.1, 5)}
-            format={(v: number) => `${de(1)(v)} Mrd $`}
-            labels={["SRF gesamt je Tag"]}
-            lines={[
-              { label: "davon Treasury (RPONTSYD)", values: alignTo(srf, srfTsy) },
-              { label: `Schwelle ${de(0)(srfAlert)} Mrd $`, values: flat(srf, srfAlert) },
-            ]}
-            annotations={[{ at: srfMaxIdx, label: `Ultimo ${de(1)(srfMax.value)} Mrd $` }]}
-          />
-        )}
-        {geld === "sofr" && (
-          <LineChart
-            points={pts(sofr)} floor={3.8} ceiling={4.15}
-            format={(v: number) => `${de(2)(v)} %`}
-            labels={["SOFR", "Obergrenze Fed-Spanne"]}
-            lines={[
-              { label: "99. Perzentil", values: sofr.map((p) => p.p99 ?? p.value) },
-              { label: `IORB ${de(2)(iorb)} %`, values: flat(sofr, iorb) },
-            ]}
-            secondary={{ label: "Obergrenze Fed-Spanne", values: flat(sofr, rangeTop) }}
-          />
-        )}
-        {geld === "vol" && (
-          <LineChart
-            points={sofr.map((p, i) => ({ label: axisLabels(sofr.map((q) => q.date))[i], value: p.volume_bn ?? 0 }))}
-            floor={3000} ceiling={3500}
-            format={(v: number) => `${de(0)(v)} Mrd $`}
-            labels={["SOFR-Umsatzvolumen"]}
-          />
-        )}
-        {geld === "rrp" && (
-          <LineChart points={pts(rrp)} floor={0} ceiling={niceCeil(maxPt(rrp).value * 1.1, 1)} format={(v: number) => `${de(2)(v)} Mrd $`} labels={["ON RRP"]} />
-        )}
-        {geld === "res" && (
-          <LineChart
-            points={pts(res, 1 / 1e6)} floor={2.8} ceiling={3.05}
-            format={(v: number) => `${de(2)(v)} Bio $`}
-            labels={["Bankreserven (wöchentlich)"]}
-            lines={[{ label: `Untergrenze ${de(2)(GT.reserves_floor_bn / 1000)} Bio $`, values: flat(res, GT.reserves_floor_bn / 1000) }]}
-          />
-        )}
-        <Text>{`Quellen: NY Fed API (SRF, SOFR, Volumen), FRED \`RRPONTSYD\`, \`RPONTSYD\` und \`WRESBAL\`. SRF gesamt inklusive Agency und MBS; \`RPONTSYD\` ist nur der Treasury-Anteil (${ddmm(last(srfTsy).date)}: ${de(1)(last(srfTsy).value)} Mrd $).`}</Text>
+        <LineChart key={geld} {...GELD_CHARTS[geld]} />
+        <Text>{TXT_GELD}</Text>
       </Section>
 
       <Section heading="Zinsen, Spreads & Öl" actions={
-        <Segmented<ZinsView>
-          options={[{ value: "kurve", label: "US 10J / 2J" }, { value: "spread", label: "10J–2J" }, { value: "hy", label: "HY-Spread" }, { value: "brent", label: "Brent" }]}
-          value={zins}
-          onChange={(v: ZinsView) => setZins(v)}
-        />
+        <Segmented<ZinsView> options={ZINS_OPTIONS} value={zins} onChange={setZins} />
       }>
-        {zins === "kurve" && (
-          <LineChart
-            points={pts(y10)} floor={4.4} ceiling={5.2}
-            format={(v: number) => `${de(2)(v)} %`}
-            labels={["US 10J"]}
-            lines={[
-              { label: "US 2J", values: alignTo(y10, y2) },
-              { label: `Schwelle 10J ${de(2)(ZT.dgs10_alert_pct)} %`, values: flat(y10, ZT.dgs10_alert_pct) },
-            ]}
-            annotations={[{ at: y10.indexOf(y10Max), label: `${de(2)(y10Max.value)} % berührt Schwelle` }]}
-          />
-        )}
-        {zins === "spread" && (
-          <LineChart points={pts(spr)} floor={0} ceiling={0.4} format={(v: number) => `${de(2)(v)} %`} labels={["10J minus 2J (0 = Inversion)"]} />
-        )}
-        {zins === "hy" && (
-          <LineChart
-            points={pts(hy)} floor={3} ceiling={4.1}
-            format={(v: number) => `${de(2)(v)} %`}
-            labels={["US High-Yield-Spread (OAS)"]}
-            lines={[{ label: `Schwelle ${de(2)(ZT.hy_oas_alert_pct)} %`, values: flat(hy, ZT.hy_oas_alert_pct) }]}
-          />
-        )}
-        {zins === "brent" && (
-          <LineChart
-            points={pts(brent)} floor={80} ceiling={niceCeil(maxPt(brent).value, 10)}
-            format={(v: number) => `${de(2)(v)} $`}
-            labels={[`Brent je Barrel (FRED-Stand ${ddmm(last(brent).date)})`]}
-          />
-        )}
-        <Text>{`FRED-Tagesdaten; Renditen bis ${ddmm(last(y10).date)}, 10J–2J bis ${ddmm(last(spr).date)}, HY bis ${ddmm(last(hy).date)}, Brent bis ${ddmm(last(brent).date)} (FRED-Verzug).`}</Text>
+        <LineChart key={zins} {...ZINS_CHARTS[zins]} />
+        <Text>{TXT_ZINS}</Text>
       </Section>
 
       <Section heading="Notenbanken, Makro & Finanzstabilität" actions={
-        <Segmented<MakroFilter>
-          options={[{ value: "alle", label: "Alle" }, { value: "nb", label: "Notenbanken" }, { value: "infl", label: "Inflation, Arbeit & Öl" }, { value: "stab", label: "Stabilität" }]}
-          value={mf}
-          onChange={(v: MakroFilter) => setMf(v)}
-        />
+        <Segmented<MakroFilter> options={MAKRO_OPTIONS} value={mf} onChange={setMf} />
       }>
-        <Table columns={["Indikator", "Stand", "Detail", "Nächster Termin"]} rows={makroShown} />
+        <Table columns={COLS_MAKRO} rows={MAKRO_ROWS[mf]} />
       </Section>
 
       <Section heading="Kernwerte & SEC EDGAR" actions={
-        <Segmented<WertFilter>
-          options={[{ value: "alle", label: "Alle" }, { value: "kern", label: "Kernwerte" }, { value: "klein", label: "Kleinere, GPO & 13F" }]}
-          value={wf}
-          onChange={(v: WertFilter) => setWf(v)}
-        />
+        <Segmented<WertFilter> options={WERT_OPTIONS} value={wf} onChange={setWf} />
       }>
-        <Table columns={["Wert", "Status", "Letzte Meldung", "Accession / ISIN", "Kernpunkt"]} rows={werteShown} />
-        <Callout tone="warning" lead="Nvidia">{`Huang trat am ${ddmm(nvda.ceo_events[0].event_date)} zurück (8-K ${ddmm(nvda.ceo_events[0].filing_date)}) und ist seit ${ddmm(nvda.ceo_events[1].event_date)} wieder CEO (8-K ${ddmm(nvda.ceo_events[1].filing_date)}). Das Q3-10-Q mit den Anhängen zu Garantien ist bis ${ddmm(nvda.q3_10q_due)} fällig; es ist der nächste Auslöser für eine Zwischenmeldung.`}</Callout>
+        <Table columns={COLS_WERTE} rows={WERTE_ROWS[wf]} />
+        <Callout tone="warning" lead="Nvidia">{TXT_NVDA}</Callout>
       </Section>
 
       <Section heading="Termine bis Mitte Dezember">
@@ -1773,34 +1811,8 @@ export default function App() {
 
       <Section heading="Originalquellen">
         <Grid columns={2} plain>
-          <LinkCards links={[
-            { title: "NY Fed: Repo-Operationen (SRF)", site: "newyorkfed.org", href: "https://markets.newyorkfed.org/api/rp/all/all/results/last/20.json" },
-            { title: "NY Fed: SOFR mit Perzentilen", site: "newyorkfed.org", href: "https://markets.newyorkfed.org/api/rates/secured/sofr/last/10.json" },
-            { title: "FRED: ON RRP (RRPONTSYD)", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/RRPONTSYD" },
-            { title: "FRED: Repo Treasury (RPONTSYD)", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/RPONTSYD" },
-            { title: "FRED: Bankreserven (WRESBAL)", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/WRESBAL" },
-            { title: "FRED: US 10J / 2J / Spread", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/T10Y2Y" },
-            { title: "FRED: High-Yield-Spread", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/BAMLH0A0HYM2" },
-            { title: "FRED: Brent", site: "fred.stlouisfed.org", href: "https://fred.stlouisfed.org/series/DCOILBRENTEU" },
-            { title: "FOMC-Statement 28.10.2026", site: "federalreserve.gov", href: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm" },
-            { title: "Fed Financial Stability Report Nov. 2026", site: "federalreserve.gov", href: "https://www.federalreserve.gov/publications/files/financial-stability-report-20261113.pdf" },
-            { title: "EZB-Zinsbeschluss 29.10.2026", site: "ecb.europa.eu", href: "https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.mp261029~9a493adf17.en.html" },
-            { title: "Bank of England: Bank Rate", site: "bankofengland.co.uk", href: "https://www.bankofengland.co.uk/monetary-policy/the-interest-rate-bank-rate" },
-          ]} />
-          <LinkCards links={[
-            { title: "Bank of Japan: Sitzungstermine", site: "boj.or.jp", href: "https://www.boj.or.jp/en/mopo/mpmsche_minu" },
-            { title: "Eurostat: HVPI-Schnellschätzung Nov. 2026", site: "ec.europa.eu", href: "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01122026-ap" },
-            { title: "Destatis: Verbraucherpreise Nov. 2026", site: "destatis.de", href: "https://www.destatis.de/DE/Presse/Pressemitteilungen/2026/11/PD26_417_611.html" },
-            { title: "BLS: Employment Situation", site: "bls.gov", href: "https://www.bls.gov/news.release/empsit.htm" },
-            { title: "BLS: CPI-U Zeitreihe", site: "bls.gov", href: "https://data.bls.gov/timeseries/CUUR0000SA0" },
-            { title: "FDIC: Liste geschlossener Banken", site: "fdic.gov", href: "https://www.fdic.gov/bank-failures/failed-bank-list" },
-            { title: "SEC EDGAR: Nvidia", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001045810" },
-            { title: "SEC EDGAR: Tesla", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001318605" },
-            { title: "SEC EDGAR: ASML", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000937966" },
-            { title: "SEC EDGAR: Occidental", site: "sec.gov", href: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000797468" },
-            { title: "GPO-Factsheet (LLB)", site: "llb.at", href: "https://doc.llb.at/fund-docs/factsheets/GlobalPortfolioOne-R.pdf" },
-            { title: "Dataroma: 13F-Aktivität NVDA", site: "dataroma.com", href: "https://www.dataroma.com/m/activity.php?sym=NVDA&typ=a" },
-          ]} />
+          <LinkCards links={LINKS_1} />
+          <LinkCards links={LINKS_2} />
         </Grid>
       </Section>
     </Page>
