@@ -1529,7 +1529,7 @@ function Chain() {
         <div
           key={s.title}
           style={{
-            flex: "1 1 260px", minWidth: 0, border: `1px solid ${theme.border.default}`, borderRadius: 16,
+            flex: "1 1 260px", minWidth: 0, maxWidth: "100%", boxSizing: "border-box", border: `1px solid ${theme.border.default}`, borderRadius: 16,
             padding: 20, display: "flex", flexDirection: "column", gap: 10,
           }}
         >
@@ -1675,17 +1675,17 @@ const ZINS_CHARTS: Record<ZinsView, ChartProps> = {
 };
 
 const GELD_OPTIONS: { value: GeldView; label: string }[] = [
-  { value: "srf", label: "SRF" }, { value: "sofr", label: "SOFR" }, { value: "vol", label: "SOFR-Volumen" },
-  { value: "rrp", label: "ON RRP" }, { value: "res", label: "Reserven" },
+  { value: "srf", label: "SRF" }, { value: "sofr", label: "SOFR" }, { value: "vol", label: "Volumen" },
+  { value: "rrp", label: "RRP" }, { value: "res", label: "Reserven" },
 ];
 const ZINS_OPTIONS: { value: ZinsView; label: string }[] = [
-  { value: "kurve", label: "US 10J / 2J" }, { value: "spread", label: "10J–2J" }, { value: "hy", label: "HY-Spread" }, { value: "brent", label: "Brent" },
+  { value: "kurve", label: "10J/2J" }, { value: "spread", label: "Spread" }, { value: "hy", label: "HY" }, { value: "brent", label: "Brent" },
 ];
 const MAKRO_OPTIONS: { value: MakroFilter; label: string }[] = [
-  { value: "alle", label: "Alle" }, { value: "nb", label: "Notenbanken" }, { value: "infl", label: "Inflation, Arbeit & Öl" }, { value: "stab", label: "Stabilität" },
+  { value: "alle", label: "Alle" }, { value: "nb", label: "Leitzins" }, { value: "infl", label: "Inflation" }, { value: "stab", label: "Stabilität" },
 ];
 const WERT_OPTIONS: { value: WertFilter; label: string }[] = [
-  { value: "alle", label: "Alle" }, { value: "kern", label: "Kernwerte" }, { value: "klein", label: "Kleinere, GPO & 13F" },
+  { value: "alle", label: "Alle" }, { value: "kern", label: "Kern" }, { value: "klein", label: "Weitere" },
 ];
 
 const MAKRO_ROWS: Record<MakroFilter, Cell[][]> = {
@@ -1754,6 +1754,16 @@ const LINKS_2 = [
 const TXT_NVDA = `Huang trat am ${ddmm(nvda.ceo_events[0].event_date)} zurück (8-K ${ddmm(nvda.ceo_events[0].filing_date)}) und ist seit ${ddmm(nvda.ceo_events[1].event_date)} wieder CEO (8-K ${ddmm(nvda.ceo_events[1].filing_date)}). Das Q3-10-Q mit den Anhängen zu Garantien ist bis ${ddmm(nvda.q3_10q_due)} fällig; es ist der nächste Auslöser für eine Zwischenmeldung.`;
 
 // ---------------------------------------------------------------------------
+// Breitenbegrenzung für schmale Bildschirme. Ohne sie kann ein Element über den
+// rechten Rand ragen; die Breite springt dann hin und her und Charts messen sich
+// in einer Schleife neu (Flimmern am rechten Rand auf dem Handy).
+// ---------------------------------------------------------------------------
+const FIT_STYLE = { width: "100%", minWidth: 0, maxWidth: "100%", overflow: "hidden", contain: "inline-size" } as const;
+const SCROLL_STYLE = { width: "100%", minWidth: 0, maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain", WebkitOverflowScrolling: "touch" } as const;
+function Fit({ children }: { children?: JSX.Element }) { return <div style={FIT_STYLE}>{children}</div>; }
+function Scroll({ children }: { children?: JSX.Element }) { return <div style={SCROLL_STYLE}>{children}</div>; }
+
+// ---------------------------------------------------------------------------
 // Seite
 // ---------------------------------------------------------------------------
 export default function App() {
@@ -1770,38 +1780,34 @@ export default function App() {
       </Section>
 
       <Section heading="Ampel je Säule">
-        <Table columns={COLS_AMPEL} rows={AMPEL_ROWS} />
+        <Scroll><Table columns={COLS_AMPEL} rows={AMPEL_ROWS} /></Scroll>
       </Section>
 
       <Section heading="Schwellen-Check">
-        <Table columns={COLS_CHECK} rows={CHECK_ROWS} />
+        <Scroll><Table columns={COLS_CHECK} rows={CHECK_ROWS} /></Scroll>
         <Text>{TXT_ULTIMO}</Text>
       </Section>
 
-      <Section heading="Geldmarkt & Liquidität" actions={
-        <Segmented<GeldView> options={GELD_OPTIONS} value={geld} onChange={setGeld} />
-      }>
-        <LineChart key={geld} {...GELD_CHARTS[geld]} />
+      <Section heading="Geldmarkt & Liquidität">
+        <Scroll><Segmented<GeldView> options={GELD_OPTIONS} value={geld} onChange={setGeld} /></Scroll>
+        <Fit><LineChart key={geld} {...GELD_CHARTS[geld]} /></Fit>
         <Text>{TXT_GELD}</Text>
       </Section>
 
-      <Section heading="Zinsen, Spreads & Öl" actions={
-        <Segmented<ZinsView> options={ZINS_OPTIONS} value={zins} onChange={setZins} />
-      }>
-        <LineChart key={zins} {...ZINS_CHARTS[zins]} />
+      <Section heading="Zinsen, Spreads & Öl">
+        <Scroll><Segmented<ZinsView> options={ZINS_OPTIONS} value={zins} onChange={setZins} /></Scroll>
+        <Fit><LineChart key={zins} {...ZINS_CHARTS[zins]} /></Fit>
         <Text>{TXT_ZINS}</Text>
       </Section>
 
-      <Section heading="Notenbanken, Makro & Finanzstabilität" actions={
-        <Segmented<MakroFilter> options={MAKRO_OPTIONS} value={mf} onChange={setMf} />
-      }>
-        <Table columns={COLS_MAKRO} rows={MAKRO_ROWS[mf]} />
+      <Section heading="Notenbanken, Makro & Finanzstabilität">
+        <Scroll><Segmented<MakroFilter> options={MAKRO_OPTIONS} value={mf} onChange={setMf} /></Scroll>
+        <Scroll><Table columns={COLS_MAKRO} rows={MAKRO_ROWS[mf]} /></Scroll>
       </Section>
 
-      <Section heading="Kernwerte & SEC EDGAR" actions={
-        <Segmented<WertFilter> options={WERT_OPTIONS} value={wf} onChange={setWf} />
-      }>
-        <Table columns={COLS_WERTE} rows={WERTE_ROWS[wf]} />
+      <Section heading="Kernwerte & SEC EDGAR">
+        <Scroll><Segmented<WertFilter> options={WERT_OPTIONS} value={wf} onChange={setWf} /></Scroll>
+        <Scroll><Table columns={COLS_WERTE} rows={WERTE_ROWS[wf]} /></Scroll>
         <Callout tone="warning" lead="Nvidia">{TXT_NVDA}</Callout>
       </Section>
 
